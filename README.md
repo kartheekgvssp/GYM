@@ -23,6 +23,8 @@ bun run deploy                          # creates the database on the first run,
 npx wrangler secret put GEMINI_API_KEY  # only needed once
 ```
 
+The short address, https://myaurafit.pages.dev, is a small Pages project in `short/` that passes everything to the Worker. App updates don't need it to be published again. To publish it, copy the `short` folder outside this one first, because Wrangler otherwise picks up this folder's settings. Then run `npx wrangler pages deploy --branch main` in the copy.
+
 Get a free Gemini key at https://aistudio.google.com/apikey. On the free tier, Google may use the photos to improve its products. Without a key, the app works and the scanner offers its built-in equipment list.
 
 ## Where things are
