@@ -39,7 +39,7 @@ export interface Entry {
   day: string; // YYYY-MM-DD in the user's own time zone
   exercise: string;
   muscle: Muscle;
-  secondary: Muscle[];
+  secondary: Muscle[]; // other muscles the person says they worked
   metric: Metric;
   sets: SetLog[];
   createdAt: number;
@@ -49,7 +49,7 @@ export interface User {
   id: string;
   username: string;
   name: string;
-  weeklyGoal: number;
+  weeklyGoal: number; // days a week, or 0 for no goal
   createdAt: number;
 }
 
@@ -72,7 +72,14 @@ export interface Equipment {
   variations: Variation[];
 }
 
-export type ScanResult = { found: true; equipment: Equipment } | { found: false; seen: string };
+/** What the scanner saw. `listed` is the name of the matching built-in equipment, if there is one. */
+export type Look = { found: true; name: string; listed: string | null } | { found: false; seen: string };
+
+/** Body weight, one a day at most. */
+export interface Weight {
+  day: string;
+  kg: number;
+}
 
 export const USERNAME_RE = /^[a-z0-9][a-z0-9._-]{2,29}$/;
 
@@ -118,19 +125,23 @@ export function parseEntry(id: string, v: any): Entry | null {
 }
 
 /** Checks the AI's answer. Returns null when it is unusable, so the caller can try again. */
-export function parseScan(v: any): ScanResult | null {
-  if (!v || typeof v !== 'object') return null;
-  if (v.isGymEquipment === false) return { found: false, seen: text(v.name, 60) || 'something else' };
-  const name = text(v.name, 80);
-  if (!name || !Array.isArray(v.variations)) return null;
+export function parseLook(v: any, listed: string[]): Look | null {
+  const name = text(v?.name, 60);
+  if (typeof v?.isGymEquipment !== 'boolean' || !name) return null;
+  if (!v.isGymEquipment) return { found: false, seen: name };
+  return { found: true, name, listed: listed.includes(v.listed) ? v.listed : null };
+}
+
+export function parseVariations(v: any): { about: string; variations: Variation[] } | null {
+  if (!Array.isArray(v?.variations)) return null;
   const variations: Variation[] = [];
   const seen = new Set<string>();
   for (const x of v.variations) {
-    const n = text(x?.name, 80);
-    if (!n || seen.has(n.toLowerCase()) || !isMuscle(x.muscle)) continue;
-    seen.add(n.toLowerCase());
+    const name = text(x?.name, 80);
+    if (!name || seen.has(name.toLowerCase()) || !isMuscle(x.muscle)) continue;
+    seen.add(name.toLowerCase());
     variations.push({
-      name: n,
+      name,
       level: LEVELS.includes(x.level) ? x.level : 'Beginner',
       muscle: x.muscle,
       secondary: cleanMuscles(x.secondary, x.muscle),
@@ -139,6 +150,5 @@ export function parseScan(v: any): ScanResult | null {
       steps: (Array.isArray(x.steps) ? x.steps : []).map((s: unknown) => text(s, 240)).filter(Boolean).slice(0, 6),
     });
   }
-  if (!variations.length) return null;
-  return { found: true, equipment: { name, about: text(v.about, 300), variations: variations.slice(0, 12) } };
+  return variations.length ? { about: text(v.about, 300), variations: variations.slice(0, 12) } : null;
 }

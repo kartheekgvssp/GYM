@@ -1,10 +1,11 @@
-import { Minus, Plus, Trash2, X } from 'lucide-react';
+import { Check, Minus, Plus, Trash2, X } from 'lucide-react';
 import { useState } from 'react';
 import { GROUPS, METRICS, MUSCLES, MUSCLE_IDS, type Entry, type Metric, type Muscle } from '../shared';
+import { EXERCISES } from '../data/library';
 import { dayName } from '../lib/dates';
 import { formatSet } from '../lib/stats';
 import { deleteEntry, saveEntry } from '../lib/store';
-import { MuscleTags, Segmented, Sheet } from './ui';
+import { Segmented, Sheet } from './ui';
 
 export interface Exercise {
   name: string;
@@ -30,6 +31,8 @@ const UNIT = { reps: 'Reps', seconds: 'Seconds', minutes: 'Minutes' };
 const START = { reps: '10', seconds: '30', minutes: '20' };
 const STEP = { reps: 1, seconds: 5, minutes: 1 };
 
+const EMPTY: Row = { amount: '', kg: '' };
+
 const toRows = (e: Entry): Row[] => e.sets.map((s) => ({ amount: String(s.amount), kg: s.kg ? String(s.kg) : '' }));
 const toNumber = (v: string) => Number(v.trim().replace(',', '.') || 0);
 
@@ -46,20 +49,32 @@ export function LogSheet({ draft, entries, onClose, onDone }: { draft: Draft; en
     .filter((e) => e.id !== entry?.id && e.exercise.toLowerCase() === exerciseName.toLowerCase() && e.metric === metric && e.day <= day)
     .sort((a, b) => b.day.localeCompare(a.day) || b.createdAt - a.createdAt)[0];
 
-  const [rows, setRows] = useState<Row[]>(() => (entry ? toRows(entry) : last ? toRows(last) : [{ amount: START[metric], kg: '' }]));
+  const [rows, setRows] = useState<Row[]>(() => (entry ? toRows(entry) : [EMPTY]));
+  const untouched = rows.every((r) => !r.amount && !r.kg);
+
+  // Muscles offered as buttons: this exercise's own, plus any already saved on the entry.
+  const listed = EXERCISES.find((e) => e.name.toLowerCase() === exerciseName.toLowerCase());
+  const choices = fixed ? [...new Set([fixed.muscle, ...fixed.secondary, ...(listed ? [listed.muscle, ...listed.secondary] : [])])] : [];
+  const [worked, setWorked] = useState<Muscle[]>(entry ? [entry.muscle, ...entry.secondary] : fixed ? [fixed.muscle] : []);
+
+  const toggleMuscle = (m: Muscle) => setWorked(worked.includes(m) ? worked.filter((x) => x !== m) : choices.filter((x) => x === m || worked.includes(x)));
   const [error, setError] = useState('');
 
   const update = (i: number, patch: Partial<Row>) => setRows(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
 
   function bump(i: number, field: keyof Row, by: number) {
+    // The first tap on an empty box starts at a usual amount instead of 1.
+    if (field === 'amount' && !rows[i].amount) return update(i, { amount: START[metric] });
     const next = Math.max(field === 'amount' ? 1 : 0, toNumber(rows[i][field]) + by);
     update(i, { [field]: next ? String(next) : '' });
   }
 
   function save() {
-    const m = fixed?.muscle ?? muscle;
+    const [m, ...others] = fixed ? worked : [muscle];
     if (!exerciseName) return setError('Enter the name of the exercise.');
-    if (!m) return setError('Choose the main muscle it works.');
+    if (!m) return setError(fixed ? 'Tap at least one muscle you worked.' : 'Choose the main muscle it works.');
+    const blank = rows.findIndex((r) => !r.amount);
+    if (blank >= 0) return setError(`Enter the ${UNIT[metric].toLowerCase()} for set ${blank + 1}.`);
     const sets = rows.map((r) => ({ amount: Math.round(toNumber(r.amount)), kg: metric === 'reps' ? toNumber(r.kg) : 0 }));
     if (sets.some((s) => !(s.amount >= 1 && s.amount <= 10000) || !(s.kg >= 0 && s.kg <= 2000))) return setError('Check the numbers in your sets.');
     saveEntry({
@@ -67,7 +82,7 @@ export function LogSheet({ draft, entries, onClose, onDone }: { draft: Draft; en
       day,
       exercise: exerciseName,
       muscle: m,
-      secondary: fixed?.secondary ?? [],
+      secondary: others as Muscle[],
       metric,
       sets,
       createdAt: entry?.createdAt ?? Date.now(),
@@ -83,7 +98,17 @@ export function LogSheet({ draft, entries, onClose, onDone }: { draft: Draft; en
         {fixed ? (
           <>
             <h3>{fixed.name}</h3>
-            <MuscleTags muscle={fixed.muscle} secondary={fixed.secondary} />
+            <div className="muscle-pick" role="group" aria-label="Muscles you worked">
+              <p className="hint">{choices.length > 1 ? 'Muscles you worked. Tap to add or remove.' : 'Muscle you worked'}</p>
+              <div className="chips">
+                {choices.map((m) => (
+                  <button key={m} aria-pressed={worked.includes(m)} onClick={() => (setError(''), toggleMuscle(m))}>
+                    {worked.includes(m) && <Check size={16} aria-hidden />}
+                    {MUSCLES[m].label}
+                  </button>
+                ))}
+              </div>
+            </div>
           </>
         ) : (
           <>
@@ -113,23 +138,31 @@ export function LogSheet({ draft, entries, onClose, onDone }: { draft: Draft; en
               value={metric}
               onChange={(m) => {
                 setMetric(m);
-                setRows([{ amount: START[m], kg: '' }]);
+                setRows([EMPTY]);
               }}
               options={METRICS.map((id) => ({ id, label: UNIT[id] }))}
             />
           </>
         )}
 
-        <p className="hint">
-          {dayName(day)}
-          {last && ` · Last time: ${last.sets.map((_, i) => formatSet(last, i)).join(', ')}`}
-        </p>
+        <p className="hint">Day: {dayName(day)}</p>
+        {last && !entry && untouched && (
+          <div className="last-time">
+            <p>
+              <b>{dayName(last.day)}</b>
+              {last.sets.map((_, i) => formatSet(last, i)).join(', ')}
+            </p>
+            <button className="text-button" onClick={() => setRows(toRows(last))}>
+              Use these
+            </button>
+          </div>
+        )}
 
         <ol className="set-rows">
           {rows.map((r, i) => (
             <li key={i}>
               <span className="set-number">Set {i + 1}</span>
-              <Stepper label={UNIT[metric]} set={i + 1} value={r.amount} onChange={(amount) => update(i, { amount })} onBump={(d) => bump(i, 'amount', d * STEP[metric])} />
+              <Stepper label={UNIT[metric]} set={i + 1} value={r.amount} placeholder="0" onChange={(amount) => update(i, { amount })} onBump={(d) => bump(i, 'amount', d * STEP[metric])} />
               {metric === 'reps' && <Stepper label="kg" set={i + 1} value={r.kg} placeholder="0" onChange={(kg) => update(i, { kg })} onBump={(d) => bump(i, 'kg', d * 2.5)} />}
               <button className="remove" onClick={() => setRows(rows.filter((_, j) => j !== i))} disabled={rows.length === 1} aria-label={`Remove set ${i + 1}`}>
                 <X size={18} aria-hidden />

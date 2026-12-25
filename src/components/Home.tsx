@@ -2,7 +2,7 @@ import { ChevronLeft, ChevronRight, Plus } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type { Entry, User } from '../shared';
 import { addDays, dayName, shortDate, today, toDate, weekDays, weekName, weekStart } from '../lib/dates';
-import { formatKg, groupSets, lastWeeks, personalBests, weekStreak, weekSummary, type Week } from '../lib/stats';
+import { formatKg, groupSets, lastWeeks, weekStreak, weekSummary, type Week } from '../lib/stats';
 import { EntryRow } from './EntryRow';
 import { Segmented } from './ui';
 
@@ -20,9 +20,12 @@ export function Home({ user, entries, day, onDay, onEdit, onAdd }: Props) {
   const start = weekStart(day);
   const isThisWeek = start === weekStart(now);
   const week = weekSummary(entries, start);
+  // Monday to today for this week, all seven days for a past one.
+  const daysSoFar = isThisWeek ? weekDays(start).indexOf(now) + 1 : 7;
+  const goal = user.weeklyGoal;
   const trained = useMemo(() => new Set(entries.map((e) => e.day)), [entries]);
   const dayEntries = entries.filter((e) => e.day === day).sort((a, b) => a.createdAt - b.createdAt);
-  const streak = useMemo(() => weekStreak(entries, now, user.weeklyGoal), [entries, now, user.weeklyGoal]);
+  const streak = useMemo(() => weekStreak(entries, now, goal), [entries, now, goal]);
 
   function moveWeek(n: number) {
     const target = addDays(day, n * 7);
@@ -46,14 +49,11 @@ export function Home({ user, entries, day, onDay, onEdit, onAdd }: Props) {
           </button>
         </div>
         <p className="score">
-          <b>{week.days}</b> of {user.weeklyGoal} days
+          <b>{week.days}</b> of {daysSoFar} {daysSoFar === 1 ? 'day' : 'days'}
         </p>
         <p className="score-note">
-          {week.days >= user.weeklyGoal
-            ? 'Goal reached.'
-            : isThisWeek
-              ? `${user.weeklyGoal - week.days} more to reach your weekly goal.`
-              : 'Below your weekly goal.'}
+          {isThisWeek ? 'Trained so far this week.' : 'Trained that week.'}
+          {goal > 0 && (week.days >= goal ? ` You reached your goal of ${goal}.` : ` Your goal is ${goal}.`)}
           {streak > 1 && ` ${streak} weeks in a row.`}
         </p>
         <div className="days">
@@ -91,9 +91,8 @@ export function Home({ user, entries, day, onDay, onEdit, onAdd }: Props) {
         )}
       </section>
 
-      <Progress entries={entries} now={now} goal={user.weeklyGoal} />
+      <Progress entries={entries} now={now} goal={goal} />
       <Muscles entries={entries} start={start} />
-      <Bests entries={entries} />
     </>
   );
 }
@@ -116,7 +115,7 @@ function Progress({ entries, now, goal }: { entries: Entry[]; now: string; goal:
   const [picked, setPicked] = useState(7);
   const weeks = useMemo(() => lastWeeks(entries, now, 8), [entries, now]);
   const { format } = METRICS[metric];
-  const max = Math.max(...weeks.map((w) => w[metric]), metric === 'days' ? goal : 1);
+  const max = Math.max(...weeks.map((w) => w[metric]), metric === 'days' ? 7 : 1);
   const week = weeks[picked];
   return (
     <section>
@@ -133,7 +132,7 @@ function Progress({ entries, now, goal }: { entries: Entry[]; now: string; goal:
           </span>
         </p>
         <div className="bars">
-          {metric === 'days' && (
+          {metric === 'days' && goal > 0 && (
             <span className="goal" style={{ bottom: `calc(24px + (100% - 24px) * ${goal / max})` }}>
               Goal
             </span>
@@ -178,33 +177,6 @@ function Muscles({ entries, start }: { entries: Entry[]; start: string }) {
       ) : (
         <p className="card empty">Log a workout to see which muscles you trained.</p>
       )}
-    </section>
-  );
-}
-
-function Bests({ entries }: { entries: Entry[] }) {
-  const bests = useMemo(() => personalBests(entries).slice(0, 5), [entries]);
-  if (!bests.length) return null;
-  return (
-    <section>
-      <div className="section-top">
-        <h2>Your heaviest sets</h2>
-        <span className="muted">Latest first</span>
-      </div>
-      <ul className="card rows bests">
-        {bests.map((b) => (
-          <li key={b.exercise}>
-            <span>
-              <strong>{b.exercise}</strong>
-              <small>{dayName(b.day)}</small>
-            </span>
-            <b>
-              {formatKg(b.kg)}
-              <small> × {b.reps}</small>
-            </b>
-          </li>
-        ))}
-      </ul>
     </section>
   );
 }

@@ -1,15 +1,15 @@
-import { useState, type FormEvent } from 'react';
-import type { Entry, User } from '../shared';
-import { shortDate, toDay } from '../lib/dates';
-import { changePassword, signOut, updateMe } from '../lib/store';
+import { useState, type FormEvent, type PointerEvent } from 'react';
+import type { User, Weight } from '../shared';
+import { addDays, dayName, shortDate, toDate, toDay, today } from '../lib/dates';
+import { changePassword, deleteWeight, saveWeight, signOut, updateMe } from '../lib/store';
 import { Sheet } from './ui';
 
 const standalone = matchMedia('(display-mode: standalone)').matches;
 const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
 
-export function Profile({ user, entries, pending }: { user: User; entries: Entry[]; pending: number }) {
+export function Profile({ user, weights, pending }: { user: User; weights: Weight[]; pending: number }) {
   const [error, setError] = useState('');
-  const [sheet, setSheet] = useState<'name' | 'password' | null>(null);
+  const [sheet, setSheet] = useState<'name' | 'password' | 'weight' | null>(null);
   const [notice, setNotice] = useState('');
 
   async function run(task: () => Promise<unknown>) {
@@ -22,8 +22,6 @@ export function Profile({ user, entries, pending }: { user: User; entries: Entry
   }
 
   const joined = new Date(user.createdAt);
-  const days = new Set(entries.map((e) => e.day)).size;
-  const sets = entries.reduce((n, e) => n + e.sets.length, 0);
 
   return (
     <>
@@ -37,35 +35,22 @@ export function Profile({ user, entries, pending }: { user: User; entries: Entry
         </p>
       </header>
 
-      <dl className="card totals">
-        <div>
-          <dd>{days}</dd>
-          <dt>Days trained</dt>
-        </div>
-        <div>
-          <dd>{entries.length}</dd>
-          <dt>Exercises</dt>
-        </div>
-        <div>
-          <dd>{sets}</dd>
-          <dt>Sets</dt>
-        </div>
-      </dl>
-      <p className="hint center">Last 12 months</p>
+      <BodyWeight weights={weights} onAdd={() => setSheet('weight')} />
 
       <section>
         <div className="section-top">
           <h2>Weekly goal</h2>
-          <span className="muted">
-            {user.weeklyGoal} {user.weeklyGoal === 1 ? 'day' : 'days'}
-          </span>
+          <span className="muted">{user.weeklyGoal ? `${user.weeklyGoal} ${user.weeklyGoal === 1 ? 'day' : 'days'} a week` : 'Not set'}</span>
         </div>
-        <div className="card goal-picker" role="group" aria-label="Days per week">
-          {[1, 2, 3, 4, 5, 6, 7].map((n) => (
-            <button key={n} aria-pressed={n === user.weeklyGoal} onClick={() => run(() => updateMe({ weeklyGoal: n }))}>
-              {n}
-            </button>
-          ))}
+        <div className="card">
+          <p className="hint">How many days a week do you want to train? Tap your choice again to clear it.</p>
+          <div className="goal-picker" role="group" aria-label="Days a week">
+            {[1, 2, 3, 4, 5, 6, 7].map((n) => (
+              <button key={n} aria-pressed={n === user.weeklyGoal} onClick={() => run(() => updateMe({ weeklyGoal: n === user.weeklyGoal ? 0 : n }))}>
+                {n}
+              </button>
+            ))}
+          </div>
         </div>
       </section>
 
@@ -102,6 +87,7 @@ export function Profile({ user, entries, pending }: { user: User; entries: Entry
         {!standalone && isIOS && <p className="hint center">To use AuraFit like an app, tap Share in Safari, then Add to Home Screen.</p>}
       </section>
 
+      {sheet === 'weight' && <WeightSheet weights={weights} onClose={() => setSheet(null)} />}
       {sheet === 'name' && <NameSheet name={user.name} onClose={() => setSheet(null)} />}
       {sheet === 'password' && (
         <PasswordSheet
@@ -112,6 +98,75 @@ export function Profile({ user, entries, pending }: { user: User; entries: Entry
           }}
         />
       )}
+    </>
+  );
+}
+
+const kg = (n: number) => `${n.toLocaleString(undefined, { maximumFractionDigits: 1 })} kg`;
+
+function BodyWeight({ weights, onAdd }: { weights: Weight[]; onAdd: () => void }) {
+  const last = weights[weights.length - 1];
+  const recent = weights.filter((w) => w.day >= addDays(today(), -90));
+  const first = recent[0];
+  const change = last && first ? Math.round((last.kg - first.kg) * 10) / 10 : 0;
+  return (
+    <section>
+      <div className="section-top">
+        <h2>Body weight</h2>
+        <button className="text-button" onClick={onAdd}>
+          {last ? 'Update' : 'Add'}
+        </button>
+      </div>
+      <div className="card">
+        {last ? (
+          <>
+            <p className="figure">
+              <b>{kg(last.kg)}</b>
+              <span>
+                {dayName(last.day)}
+                {recent.length > 1 && ` · ${change ? `${kg(Math.abs(change))} ${change > 0 ? 'up' : 'down'}` : 'No change'} since ${shortDate(first.day)}`}
+              </span>
+            </p>
+            {recent.length > 1 && <WeightChart weights={recent} />}
+          </>
+        ) : (
+          <p className="muted">Add your weight now and then to see how it changes as you train.</p>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function WeightChart({ weights }: { weights: Weight[] }) {
+  const [picked, setPicked] = useState<number | null>(null);
+  const time = (w: Weight) => toDate(w.day).getTime();
+  const from = time(weights[0]);
+  const span = time(weights[weights.length - 1]) - from || 1;
+  const low = Math.min(...weights.map((w) => w.kg));
+  const high = Math.max(...weights.map((w) => w.kg));
+  // At least 2 kg of height, so a small wobble does not look like a big change.
+  const pad = Math.max(0, 2 - (high - low)) / 2;
+  const points = weights.map((w) => ({ x: ((time(w) - from) / span) * 100, y: 100 - ((w.kg - low + pad) / (high - low + pad * 2)) * 100 }));
+  const shown = picked !== null ? weights[picked] : null;
+
+  function pick(e: PointerEvent<HTMLDivElement>) {
+    const box = e.currentTarget.getBoundingClientRect();
+    const x = ((e.clientX - box.left) / box.width) * 100;
+    setPicked(points.reduce((best, p, i) => (Math.abs(p.x - x) < Math.abs(points[best].x - x) ? i : best), 0));
+  }
+
+  return (
+    <>
+      <div className="line-chart" role="img" aria-label={weights.map((w) => `${shortDate(w.day)}: ${kg(w.kg)}`).join(', ')} onPointerDown={pick} onPointerMove={pick} onPointerLeave={() => setPicked(null)}>
+        <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden>
+          <polyline points={points.map((p) => `${p.x},${p.y}`).join(' ')} vectorEffect="non-scaling-stroke" />
+        </svg>
+        <i style={{ left: `${points[picked ?? points.length - 1].x}%`, top: `${points[picked ?? points.length - 1].y}%` }} />
+      </div>
+      <p className="chart-ends">
+        <span>{shown ? `${shortDate(shown.day)}: ${kg(shown.kg)}` : shortDate(weights[0].day)}</span>
+        {!shown && <span>{shortDate(weights[weights.length - 1].day)}</span>}
+      </p>
     </>
   );
 }
@@ -131,6 +186,60 @@ function useSubmit(task: () => Promise<void>) {
     }
   }
   return { error, busy, onSubmit };
+}
+
+function WeightSheet({ weights, onClose }: { weights: Weight[]; onClose: () => void }) {
+  const now = today();
+  const [day, setDay] = useState(now);
+  const existing = weights.find((w) => w.day === day);
+  const [value, setValue] = useState(existing ? String(existing.kg) : '');
+  const { error, busy, onSubmit } = useSubmit(async () => {
+    const n = Number(value.trim().replace(',', '.'));
+    if (!(n >= 20 && n <= 400)) throw new Error('Enter a weight from 20 to 400 kg.');
+    await saveWeight(day, n);
+    onClose();
+  });
+  const remove = useSubmit(async () => {
+    await deleteWeight(day);
+    onClose();
+  });
+  return (
+    <Sheet title="Body weight" onClose={onClose}>
+      <form onSubmit={onSubmit}>
+        <label>
+          Weight in kg
+          <input inputMode="decimal" value={value} onChange={(e) => setValue(e.target.value)} placeholder="For example, 72.5" required />
+        </label>
+        <label>
+          Day
+          <input
+            type="date"
+            value={day}
+            max={now}
+            onChange={(e) => {
+              if (!e.target.value || e.target.value > now) return;
+              setDay(e.target.value);
+              const saved = weights.find((w) => w.day === e.target.value);
+              if (saved) setValue(String(saved.kg));
+            }}
+          />
+        </label>
+        {(error || remove.error) && (
+          <p className="error" role="alert">
+            {error || remove.error}
+          </p>
+        )}
+        <button className="button" disabled={busy}>
+          Save
+        </button>
+        {existing && (
+          <button type="button" className="button danger" onClick={remove.onSubmit} disabled={remove.busy}>
+            Delete this weight
+          </button>
+        )}
+      </form>
+    </Sheet>
+  );
 }
 
 function NameSheet({ name, onClose }: { name: string; onClose: () => void }) {

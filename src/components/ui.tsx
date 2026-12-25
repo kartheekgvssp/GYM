@@ -62,15 +62,11 @@ export function Segmented<T extends string>({ label, options, value, onChange }:
   );
 }
 
-export function MuscleTags({ muscle, secondary }: { muscle: Muscle; secondary: Muscle[] }) {
+export function MuscleLine({ muscle, secondary }: { muscle: Muscle; secondary: Muscle[] }) {
   return (
-    <p className="tags">
-      <span className="tag main">{MUSCLES[muscle].label}</span>
-      {secondary.map((m) => (
-        <span className="tag" key={m}>
-          {MUSCLES[m].label}
-        </span>
-      ))}
+    <p className="muscle-line">
+      <b>{MUSCLES[muscle].label}</b>
+      {secondary.length > 0 && ` with ${secondary.map((m) => MUSCLES[m].label.toLowerCase()).join(', ')}`}
     </p>
   );
 }
@@ -89,7 +85,7 @@ function VariationCard({ v, onLog }: { v: Variation; onLog: () => void }) {
         </span>
         <ChevronDown size={20} className={open ? 'turned' : ''} aria-hidden />
       </button>
-      <MuscleTags muscle={v.muscle} secondary={v.secondary} />
+      <MuscleLine muscle={v.muscle} secondary={v.secondary} />
       {open && (
         <ol>
           {v.steps.map((s) => (
@@ -112,7 +108,7 @@ export function EquipmentView({ equipment, onLog }: { equipment: Equipment; onLo
     <>
       <p className="lead">{equipment.about}</p>
       {muscles.length > 1 && (
-        <div className="chips" role="group" aria-label="Main muscle">
+        <div className="chips scroll" role="group" aria-label="Main muscle">
           <button aria-pressed={only === 'all'} onClick={() => setOnly('all')}>
             All {equipment.variations.length}
           </button>

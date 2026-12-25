@@ -29,8 +29,9 @@ export function weekSummary(entries: Entry[], start: string): Week {
 export const lastWeeks = (entries: Entry[], day: string, count: number) =>
   Array.from({ length: count }, (_, i) => weekSummary(entries, addDays(weekStart(day), (i - count + 1) * 7)));
 
-/** Weeks in a row that met the goal. The current week adds to the streak but can't break it. */
+/** Weeks in a row that met the goal, or 0 without a goal. The current week adds to the streak but can't break it. */
 export function weekStreak(entries: Entry[], day: string, goal: number) {
+  if (goal < 1) return 0;
   let start = weekStart(day);
   let streak = weekSummary(entries, start).days >= goal ? 1 : 0;
   for (;;) {
@@ -40,39 +41,17 @@ export function weekStreak(entries: Entry[], day: string, goal: number) {
   }
 }
 
-/** Sets per muscle group. A set counts once, for the main muscle. */
+/** Sets per muscle group. A set counts once for each group it worked. */
 export function groupSets(entries: Entry[], start: string): { group: Group; sets: number }[] {
   const totals = new Map<Group, number>();
   for (const e of inWeek(entries, start)) {
-    const g = MUSCLES[e.muscle].group;
-    totals.set(g, (totals.get(g) ?? 0) + e.sets.length);
+    for (const g of new Set([e.muscle, ...e.secondary].map((m) => MUSCLES[m].group))) {
+      totals.set(g, (totals.get(g) ?? 0) + e.sets.length);
+    }
   }
   return GROUPS.map((group) => ({ group, sets: totals.get(group) ?? 0 }))
     .filter((g) => g.sets > 0)
     .sort((a, b) => b.sets - a.sets);
-}
-
-export interface Best {
-  exercise: string;
-  kg: number;
-  reps: number;
-  day: string;
-}
-
-/** Heaviest set per exercise, most recently achieved first. */
-export function personalBests(entries: Entry[]): Best[] {
-  const best = new Map<string, Best>();
-  for (const e of [...entries].sort((a, b) => a.day.localeCompare(b.day))) {
-    if (e.metric !== 'reps') continue;
-    const key = e.exercise.toLowerCase();
-    for (const s of e.sets) {
-      const old = best.get(key);
-      if (s.kg > 0 && (!old || s.kg > old.kg || (s.kg === old.kg && s.amount > old.reps))) {
-        best.set(key, { exercise: e.exercise, kg: s.kg, reps: s.amount, day: e.day });
-      }
-    }
-  }
-  return [...best.values()].sort((a, b) => b.day.localeCompare(a.day));
 }
 
 const num = (n: number) => n.toLocaleString(undefined, { maximumFractionDigits: 2 });

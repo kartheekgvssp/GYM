@@ -19,7 +19,7 @@ bun run dev                      # http://localhost:8787
 ```sh
 bun install
 npx wrangler login
-bun run deploy                          # creates the database on the first run, then its tables
+bun run deploy                          # updates the database tables, then the app
 npx wrangler secret put GEMINI_API_KEY  # only needed once
 ```
 

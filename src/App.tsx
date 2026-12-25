@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { Entry, User } from './shared';
+import type { Entry, User, Weight } from './shared';
 import { Auth } from './components/Auth';
 import { Home } from './components/Home';
 import { LogSheet, type Draft } from './components/LogSheet';
@@ -12,14 +12,14 @@ import { today } from './lib/dates';
 import { useStore } from './lib/store';
 
 export default function App() {
-  const { status, user, entries, pending } = useStore();
+  const { status, user, entries, pending, weights } = useStore();
   if (status === 'loading') return <div className="splash" aria-label="Loading" />;
   if (status === 'signed-out' || !user) return <Auth />;
   // Signing in always lands on Home with nothing left over from another account.
-  return <SignedIn key={user.id} user={user} entries={entries} pending={pending} />;
+  return <SignedIn key={user.id} user={user} entries={entries} pending={pending} weights={weights} />;
 }
 
-function SignedIn({ user, entries, pending }: { user: User; entries: Entry[]; pending: number }) {
+function SignedIn({ user, entries, pending, weights }: { user: User; entries: Entry[]; pending: number; weights: Weight[] }) {
   const [tab, setTab] = useState<Tab>('home');
   const [day, setDay] = useState(today);
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -56,7 +56,7 @@ function SignedIn({ user, entries, pending }: { user: User; entries: Entry[]; pe
         )}
         {tab === 'log' && <LogTab entries={entries} day={day} onDay={setDay} onPick={setDraft} onEdit={edit} />}
         {tab === 'scan' && <Scanner onPick={(exercise) => setDraft({ exercise, day: today() })} />}
-        {tab === 'profile' && <Profile user={user} entries={entries} pending={pending} />}
+        {tab === 'profile' && <Profile user={user} weights={weights} pending={pending} />}
       </main>
       <TabBar tab={tab} onTab={go} />
       {draft && <LogSheet draft={draft} entries={entries} onClose={() => setDraft(null)} onDone={setToast} />}

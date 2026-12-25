@@ -1,6 +1,6 @@
-import { USERNAME_RE, isDay, parseEntry, type Entry, type User } from '../src/shared';
+import { USERNAME_RE, isDay, parseEntry, type Entry, type User, type Weight } from '../src/shared';
 import { KEY_RE, SESSION_DAYS, hashKey, randomHex, readToken, sameHash, sessionCookie, sha256 } from './auth';
-import { scanPhoto } from './scan';
+import { findVariations, lookAtPhoto } from './scan';
 
 interface Env {
   DB: D1Database;
@@ -9,7 +9,7 @@ interface Env {
   GEMINI_MODELS: string;
 }
 
-const SCANS_PER_DAY = 30;
+const SCANS_PER_DAY = 60;
 const MAX_ENTRIES_PER_DAY = 100;
 const DAY_MS = 86_400_000;
 
@@ -86,7 +86,7 @@ function readName(v: unknown) {
 }
 
 function readGoal(v: unknown) {
-  if (!Number.isInteger(v) || (v as number) < 1 || (v as number) > 7) throw new ApiError(400, 'Pick a goal from 1 to 7 days.');
+  if (!Number.isInteger(v) || (v as number) < 0 || (v as number) > 7) throw new ApiError(400, 'Pick a goal from 1 to 7 days, or no goal.');
   return v as number;
 }
 
@@ -107,7 +107,7 @@ async function api(req: Request, env: Env, url: URL): Promise<Response> {
     const name = readName(b.name);
     if ((await count(env, `signup:${ip}`, DAY_MS)) > 20) throw new ApiError(429, 'Too many new accounts from this network today. Try again tomorrow.');
     const salt = randomHex(16);
-    const user: User = { id: crypto.randomUUID(), username, name, weeklyGoal: 4, createdAt: Date.now() };
+    const user: User = { id: crypto.randomUUID(), username, name, weeklyGoal: 0, createdAt: Date.now() };
     const added = await env.DB.prepare(
       'INSERT INTO users (id, username, name, pass_hash, pass_salt, weekly_goal, created_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(username) DO NOTHING',
     )
@@ -194,15 +194,50 @@ async function api(req: Request, env: Env, url: URL): Promise<Response> {
     return json({ ok: true });
   }
 
-  if (route === 'POST /scan') {
+  if (route === 'GET /weights') {
+    const from = url.searchParams.get('from');
+    if (!isDay(from)) throw new ApiError(400, 'The request was not valid.');
+    const { results } = await env.DB.prepare('SELECT day, kg FROM weights WHERE user_id = ? AND day >= ? ORDER BY day').bind(me.id, from).all<Weight>();
+    return json({ weights: results });
+  }
+
+  const weightDay = url.pathname.match(/^\/api\/weights\/([^/]+)$/)?.[1];
+  if (weightDay && req.method === 'PUT') {
+    const kg = Math.round(Number((await readBody(req)).kg) * 10) / 10;
+    if (!isDay(weightDay) || !(kg >= 20 && kg <= 400)) throw new ApiError(400, 'Enter a weight from 20 to 400 kg.');
+    await env.DB.prepare('INSERT INTO weights (user_id, day, kg) VALUES (?, ?, ?) ON CONFLICT(user_id, day) DO UPDATE SET kg = excluded.kg').bind(me.id, weightDay, kg).run();
+    return json({ weight: { day: weightDay, kg } });
+  }
+  if (weightDay && req.method === 'DELETE') {
+    await env.DB.prepare('DELETE FROM weights WHERE user_id = ? AND day = ?').bind(me.id, weightDay).run();
+    return json({ ok: true });
+  }
+
+  if (route === 'POST /scan' || route === 'POST /variations') {
     const b = await readBody(req, 3_000_000);
-    const m = typeof b.image === 'string' && b.image.match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/);
-    if (!m) throw new ApiError(400, 'That photo could not be read.');
     if (!env.GEMINI_API_KEY) throw new ApiError(503, 'The scanner is not set up yet. You can still find the equipment in the list.');
-    if ((await count(env, `scan:${me.id}`, DAY_MS)) > SCANS_PER_DAY) throw new ApiError(429, `You have used your ${SCANS_PER_DAY} scans for today.`);
-    const result = await scanPhoto(env.GEMINI_API_KEY, env.GEMINI_MODELS.split(','), m[1], m[2]);
-    if (!result) throw new ApiError(503, 'The scanner is busy right now. Try again in a minute, or find the equipment in the list.');
-    return json(result);
+    const allow = async () => {
+      if ((await count(env, `scan:${me.id}`, DAY_MS)) > SCANS_PER_DAY) throw new ApiError(429, 'You have used all your scans for today. You can still find the equipment in the list.');
+    };
+    const models = env.GEMINI_MODELS.split(',');
+    const busy = new ApiError(503, 'The scanner is busy right now. Try again in a minute, or find the equipment in the list.');
+
+    if (route === 'POST /scan') {
+      const m = typeof b.image === 'string' && b.image.match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/);
+      if (!m) throw new ApiError(400, 'That photo could not be read.');
+      await allow();
+      const look = await lookAtPhoto(env.GEMINI_API_KEY, models, m[1], m[2]);
+      if (!look) throw busy;
+      return json(look);
+    }
+
+    const name = typeof b.name === 'string' ? b.name.trim().slice(0, 80) : '';
+    if (!name) throw new ApiError(400, 'The request was not valid.');
+    const known = Array.isArray(b.known) ? b.known.filter((k: unknown) => typeof k === 'string').map((k: string) => k.slice(0, 80)).slice(0, 40) : [];
+    await allow();
+    const more = await findVariations(env.GEMINI_API_KEY, models, name, known);
+    if (!more) throw busy;
+    return json(more);
   }
 
   throw new ApiError(404, 'Not found.');

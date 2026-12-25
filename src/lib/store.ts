@@ -2,7 +2,7 @@
 // server in order, so logging works in a gym with no signal.
 
 import { useSyncExternalStore } from 'react';
-import type { Entry, User } from '../shared';
+import type { Entry, User, Weight } from '../shared';
 import { ApiError, api } from './api';
 import { addDays, today, weekStart } from './dates';
 import { deriveKey } from './password';
@@ -13,6 +13,7 @@ interface Saved {
   user: User;
   entries: Entry[];
   pending: Change[];
+  weights?: Weight[];
 }
 
 interface State {
@@ -20,17 +21,18 @@ interface State {
   user: User | null;
   entries: Entry[];
   pending: number;
+  weights: Weight[];
 }
 
 const KEY = 'aurafit:v1';
 const WEEKS_KEPT = 53;
 
 let saved: Saved | null = null;
-let state: State = { status: 'loading', user: null, entries: [], pending: 0 };
+let state: State = { status: 'loading', user: null, entries: [], pending: 0, weights: [] };
 const listeners = new Set<() => void>();
 
 function publish(status: State['status']) {
-  state = { status, user: saved?.user ?? null, entries: saved?.entries ?? [], pending: saved?.pending.length ?? 0 };
+  state = { status, user: saved?.user ?? null, entries: saved?.entries ?? [], pending: saved?.pending.length ?? 0, weights: saved?.weights ?? [] };
   try {
     if (saved) localStorage.setItem(KEY, JSON.stringify(saved));
     else localStorage.removeItem(KEY);
@@ -88,10 +90,13 @@ async function runSync(): Promise<boolean> {
     }
     const { user } = await api<{ user: User }>('GET', '/me');
     const from = addDays(weekStart(today()), -7 * WEEKS_KEPT);
-    const { entries } = await api<{ entries: Entry[] }>('GET', `/entries?from=${from}`);
+    const [{ entries }, { weights }] = await Promise.all([
+      api<{ entries: Entry[] }>('GET', `/entries?from=${from}`),
+      api<{ weights: Weight[] }>('GET', `/weights?from=${from}`),
+    ]);
     // A different account signed in on this device, or changes were made while loading.
     const pending: Change[] = saved && saved.user.id === user.id ? saved.pending : [];
-    saved = { user, entries: pending.reduce(apply, entries), pending };
+    saved = { user, entries: pending.reduce(apply, entries), pending, weights };
     publish('signed-in');
     return true;
   } catch (err) {
@@ -149,6 +154,23 @@ export async function updateMe(patch: { name?: string; weeklyGoal?: number }) {
   if (!saved) return;
   saved = { ...saved, user };
   publish('signed-in');
+}
+
+function setWeights(day: string, add: Weight[]) {
+  if (!saved) return;
+  const rest = (saved.weights ?? []).filter((w) => w.day !== day);
+  saved = { ...saved, weights: [...rest, ...add].sort((a, b) => a.day.localeCompare(b.day)) };
+  publish('signed-in');
+}
+
+export async function saveWeight(day: string, kg: number) {
+  const { weight } = await api<{ weight: Weight }>('PUT', `/weights/${day}`, { kg });
+  setWeights(day, [weight]);
+}
+
+export async function deleteWeight(day: string) {
+  await api('DELETE', `/weights/${day}`);
+  setWeights(day, []);
 }
 
 function change(c: Change) {

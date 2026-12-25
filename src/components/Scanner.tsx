@@ -1,6 +1,6 @@
-import { ChevronRight, ImageUp, RotateCcw } from 'lucide-react';
+import { ChevronRight, ImageUp, Plus, RotateCcw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import type { Equipment, ScanResult, Variation } from '../shared';
+import type { Equipment, Look, Variation } from '../shared';
 import { EQUIPMENT } from '../data/library';
 import { api } from '../lib/api';
 import { shrink } from '../lib/photo';
@@ -23,11 +23,15 @@ export function Scanner({ onPick }: { onPick: (v: Variation) => void }) {
   const [camera, setCamera] = useState<'starting' | 'on' | 'off'>('starting');
   const [photo, setPhoto] = useState('');
   const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState('');
+  const [problem, setProblem] = useState<{ title: string; text: string } | null>(null);
+  const [finding, setFinding] = useState(false);
+  const [findError, setFindError] = useState('');
   const [open, setOpen] = useState<Equipment | null>(null);
   const [recent, setRecent] = useState(readRecent);
 
   const live = !photo && !open;
+  // Answers that arrive after the person has moved on are dropped.
+  const turn = useRef(0);
 
   useEffect(() => {
     if (!live) return;
@@ -51,29 +55,72 @@ export function Scanner({ onPick }: { onPick: (v: Variation) => void }) {
     };
   }, [live]);
 
+  function remember(e: Equipment) {
+    setRecent((old) => {
+      const next = [e, ...old.filter((x) => x.name.toLowerCase() !== e.name.toLowerCase())].slice(0, 12);
+      try {
+        localStorage.setItem(RECENT_KEY, JSON.stringify(next));
+      } catch {
+        // Storage is full. The result still shows.
+      }
+      return next;
+    });
+  }
+
+  function show(e: Equipment) {
+    turn.current++;
+    setFinding(false);
+    setFindError('');
+    setOpen(e);
+    window.scrollTo(0, 0);
+  }
+
   async function scan(image: string) {
+    const mine = ++turn.current;
     setPhoto(image);
-    setProblem('');
+    setProblem(null);
     setBusy(true);
     try {
-      const result = await api<ScanResult>('POST', '/scan', { image }, 130_000);
-      if (result.found) {
-        const next = [result.equipment, ...recent.filter((r) => r.name.toLowerCase() !== result.equipment.name.toLowerCase())].slice(0, 12);
-        setRecent(next);
-        try {
-          localStorage.setItem(RECENT_KEY, JSON.stringify(next));
-        } catch {
-          // Storage is full. The result still shows.
-        }
-        setOpen(result.equipment);
-        window.scrollTo(0, 0);
+      const look = await api<Look>('POST', '/scan', { image }, 35_000);
+      if (mine !== turn.current) return;
+      if (!look.found) {
+        setProblem({ title: 'Not gym equipment', text: `This looks like: ${look.seen}. Point the camera at a machine or weights and try again.` });
+        return;
+      }
+      const listed = EQUIPMENT.find((e) => e.name === look.listed);
+      if (listed) {
+        remember(listed);
+        show(listed);
       } else {
-        setProblem(`That looks like ${result.seen}, not gym equipment. Try again with the whole machine in view.`);
+        const found = { name: look.name, about: '', variations: [] };
+        show(found);
+        void findMore(found);
       }
     } catch (err) {
-      setProblem((err as Error).message);
+      if (mine === turn.current) setProblem({ title: 'The scan did not work', text: (err as Error).message });
     } finally {
       setBusy(false);
+    }
+  }
+
+  /** Asks for exercises that are not on the page yet. */
+  async function findMore(e: Equipment) {
+    const mine = turn.current;
+    setFinding(true);
+    setFindError('');
+    try {
+      const more = await api<{ about: string; variations: Variation[] }>('POST', '/variations', { name: e.name, known: e.variations.map((v) => v.name) }, 80_000);
+      if (mine !== turn.current) return;
+      const names = new Set(e.variations.map((v) => v.name.toLowerCase()));
+      const added = more.variations.filter((v) => !names.has(v.name.toLowerCase()));
+      const next = { name: e.name, about: e.about || more.about, variations: [...e.variations, ...added] };
+      setOpen(next);
+      remember(next);
+      if (!added.length) setFindError('No more exercises found for this equipment.');
+    } catch (err) {
+      if (mine === turn.current) setFindError((err as Error).message);
+    } finally {
+      if (mine === turn.current) setFinding(false);
     }
   }
 
@@ -82,14 +129,16 @@ export function Scanner({ onPick }: { onPick: (v: Variation) => void }) {
     try {
       await scan(shrink(await createImageBitmap(f)));
     } catch {
-      setProblem('That photo could not be opened. Try another one.');
+      setProblem({ title: 'That photo could not be opened', text: 'Try another one.' });
     }
   }
 
   function reset() {
+    turn.current++;
     setOpen(null);
     setPhoto('');
-    setProblem('');
+    setProblem(null);
+    setBusy(false);
     window.scrollTo(0, 0);
   }
 
@@ -113,10 +162,25 @@ export function Scanner({ onPick }: { onPick: (v: Variation) => void }) {
           <h1>{open.name}</h1>
         </header>
         {photo && <img className="result-photo" src={photo} alt="Your photo" />}
-        <EquipmentView equipment={open} onLog={onPick} />
-        <button className="button quiet again" onClick={reset}>
-          <RotateCcw size={18} aria-hidden /> Back to scanner
+        <button className="text-button" onClick={reset}>
+          <RotateCcw size={17} aria-hidden /> {photo ? 'Not right? Scan again' : 'Back to scanner'}
         </button>
+        {open.variations.length > 0 && <EquipmentView equipment={open} onLog={onPick} />}
+        {finding && (
+          <p className="card finding" role="status">
+            <span className="spinner" /> Finding {open.variations.length ? 'more ' : ''}exercises…
+          </p>
+        )}
+        {findError && (
+          <p className="card error" role="alert">
+            {findError}
+          </p>
+        )}
+        {!finding && (
+          <button className="button quiet" onClick={() => findMore(open)}>
+            <Plus size={18} aria-hidden /> {open.variations.length ? 'Find more exercises' : 'Try again'}
+          </button>
+        )}
       </>
     );
   }
@@ -134,6 +198,15 @@ export function Scanner({ onPick }: { onPick: (v: Variation) => void }) {
         )}
         <span className="corners" />
         {busy && <span className="beam" />}
+        {problem && (
+          <div className="scan-problem" role="alert">
+            <h2>{problem.title}</h2>
+            <p>{problem.text}</p>
+            <button className="button" onClick={reset}>
+              <RotateCcw size={18} aria-hidden /> Try again
+            </button>
+          </div>
+        )}
         {!photo && (
           <div className="shutter-row">
             <button className="round big" onClick={() => file.current?.click()} aria-label="Choose a photo">
@@ -145,24 +218,14 @@ export function Scanner({ onPick }: { onPick: (v: Variation) => void }) {
         )}
       </div>
 
-      {problem && (
-        <p className="card error" role="alert">
-          {problem}
-        </p>
-      )}
       <p className="scan-hint" role="status">
-        {busy ? 'Finding exercises for this equipment…' : photo ? '' : 'Fit the whole machine in the frame.'}
+        {busy ? 'Checking your photo…' : photo ? '' : 'Fit the whole machine in the frame.'}
       </p>
 
-      {photo && !busy && (
-        <button className="button" onClick={reset}>
-          <RotateCcw size={18} aria-hidden /> Try again
-        </button>
-      )}
       {picker}
 
-      {recent.length > 0 && <EquipmentList title="Your scans" items={recent} onOpen={setOpen} />}
-      <EquipmentList title="Find it without scanning" items={EQUIPMENT} onOpen={setOpen} />
+      {recent.length > 0 && <EquipmentList title="Your scans" items={recent} onOpen={show} />}
+      <EquipmentList title="Find it without scanning" items={EQUIPMENT} onOpen={show} />
     </>
   );
 }

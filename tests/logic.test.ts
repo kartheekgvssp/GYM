@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { EQUIPMENT, EXERCISES } from '../src/data/library';
 import { addDays, weekStart } from '../src/lib/dates';
-import { groupSets, lastWeeks, personalBests, weekStreak, weekSummary } from '../src/lib/stats';
-import { isMuscle, parseEntry, parseScan, type Entry } from '../src/shared';
+import { groupSets, lastWeeks, weekStreak, weekSummary } from '../src/lib/stats';
+import { isMuscle, parseEntry, parseLook, parseVariations, type Entry } from '../src/shared';
 
 let n = 0;
 const entry = (day: string, over: Partial<Entry> = {}): Entry => ({
@@ -36,17 +36,13 @@ describe('weeks', () => {
     expect(weekStreak(list, '2026-12-22', 2)).toBe(2);
     expect(weekStreak([...list, entry('2026-12-22')], '2026-12-22', 2)).toBe(3);
     expect(weekStreak([], '2026-12-22', 2)).toBe(0);
+    expect(weekStreak(list, '2026-12-22', 0)).toBe(0);
   });
 });
 
-it('muscle groups count sets once, for the main muscle', () => {
-  const list = [entry('2026-12-21'), entry('2026-12-22', { muscle: 'quads', sets: [{ amount: 5, kg: 100 }] })];
-  expect(groupSets(list, '2026-12-21')).toEqual([{ group: 'Chest', sets: 2 }, { group: 'Legs', sets: 1 }]);
-});
-
-it('personal bests keep the heaviest set and ignore body weight', () => {
-  const list = [entry('2026-12-01', { sets: [{ amount: 5, kg: 60 }] }), entry('2026-12-10', { exercise: 'bench press' }), entry('2026-12-11', { exercise: 'Pull-up', sets: [{ amount: 8, kg: 0 }] })];
-  expect(personalBests(list)).toEqual([{ exercise: 'Bench press', kg: 60, reps: 5, day: '2026-12-01' }]);
+it('muscle groups count a set once for each group it worked', () => {
+  const list = [entry('2026-12-21', { secondary: ['triceps', 'biceps'] }), entry('2026-12-22', { muscle: 'quads', secondary: ['glutes'], sets: [{ amount: 5, kg: 100 }] })];
+  expect(groupSets(list, '2026-12-21')).toEqual([{ group: 'Chest', sets: 2 }, { group: 'Arms', sets: 2 }, { group: 'Legs', sets: 1 }]);
 });
 
 describe('parseEntry', () => {
@@ -59,15 +55,17 @@ describe('parseEntry', () => {
   });
 });
 
-describe('parseScan', () => {
+describe('scan answers', () => {
+  const v = { name: 'Leg press', muscle: 'quads', secondary: ['glutes'], level: 'Beginner', metric: 'reps', suggestion: '3 sets', steps: ['Push'] };
   it('drops unusable variations instead of guessing', () => {
-    const v = { name: 'Leg press', muscle: 'quads', secondary: ['glutes'], level: 'Beginner', metric: 'reps', suggestion: '3 sets', steps: ['Push'] };
-    const r = parseScan({ isGymEquipment: true, name: 'Leg press', about: 'x', variations: [v, v, { name: 'Mystery', muscle: 'wings' }] });
-    expect(r).toMatchObject({ found: true, equipment: { variations: [{ name: 'Leg press' }] } });
-    expect(parseScan({ isGymEquipment: true, name: 'Leg press', variations: [] })).toBeNull();
+    expect(parseVariations({ about: 'x', variations: [v, v, { name: 'Mystery', muscle: 'wings' }] })?.variations.map((x) => x.name)).toEqual(['Leg press']);
+    expect(parseVariations({ about: 'x', variations: [] })).toBeNull();
   });
-  it('reports things that are not gym equipment', () => {
-    expect(parseScan({ isGymEquipment: false, name: 'a mug' })).toEqual({ found: false, seen: 'a mug' });
+  it('tells gym equipment from other things', () => {
+    expect(parseLook({ isGymEquipment: false, name: 'Coffee mug', listed: 'something else' }, ['Leg press'])).toEqual({ found: false, seen: 'Coffee mug' });
+    expect(parseLook({ isGymEquipment: true, name: 'Leg sled', listed: 'Leg press' }, ['Leg press'])).toEqual({ found: true, name: 'Leg sled', listed: 'Leg press' });
+    expect(parseLook({ isGymEquipment: true, name: 'Sled', listed: 'something else' }, ['Leg press'])).toMatchObject({ listed: null });
+    expect(parseLook({ name: 'Sled' }, [])).toBeNull();
   });
 });
 
