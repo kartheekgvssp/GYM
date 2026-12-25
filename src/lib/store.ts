@@ -2,7 +2,7 @@
 // server in order, so logging works in a gym with no signal.
 
 import { useSyncExternalStore } from 'react';
-import type { Entry, User, Weight } from '../shared';
+import type { Build, Entry, Sex, User, Weight } from '../shared';
 import { ApiError, api } from './api';
 import { addDays, today, weekStart } from './dates';
 import { deriveKey } from './password';
@@ -127,8 +127,8 @@ async function enter(user: User) {
   await sync();
 }
 
-export async function signUp(name: string, username: string, password: string) {
-  const { user } = await api<{ user: User }>('POST', '/signup', { name, username, key: await deriveKey(username, password) });
+export async function signUp(name: string, username: string, password: string, body: { sex: Sex; build: Build }) {
+  const { user } = await api<{ user: User }>('POST', '/signup', { name, username, ...body, key: await deriveKey(username, password) });
   await enter(user);
 }
 
@@ -149,7 +149,7 @@ export async function changePassword(current: string, next: string) {
   await api('POST', '/password', { key: await deriveKey(username, current), newKey: await deriveKey(username, next) });
 }
 
-export async function updateMe(patch: { name?: string; weeklyGoal?: number }) {
+export async function updateMe(patch: { name?: string; weeklyGoal?: number; sex?: Sex; build?: Build }) {
   const { user } = await api<{ user: User }>('PATCH', '/me', patch);
   if (!saved) return;
   saved = { ...saved, user };

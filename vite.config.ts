@@ -24,7 +24,11 @@ export default defineConfig({
           { src: '/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
         ],
       },
-      workbox: { navigateFallbackDenylist: [/^\/api\//] },
+      workbox: {
+        navigateFallbackDenylist: [/^\/api\//],
+        // Demos and body files are kept on the phone after the first use, and refreshed in the background.
+        runtimeCaching: [{ urlPattern: /\/(demos|body)\//, handler: 'StaleWhileRevalidate', options: { cacheName: 'pictures' } }],
+      },
     }),
   ],
 });

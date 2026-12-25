@@ -1,4 +1,4 @@
-import { USERNAME_RE, isDay, parseEntry, type Entry, type User, type Weight } from '../src/shared';
+import { BUILDS, SEXES, USERNAME_RE, isDay, parseEntry, type Entry, type User, type Weight } from '../src/shared';
 import { KEY_RE, SESSION_DAYS, hashKey, randomHex, readToken, sameHash, sessionCookie, sha256 } from './auth';
 import { findVariations, lookAtPhoto } from './scan';
 
@@ -54,6 +54,8 @@ const toUser = (r: any): User => ({
   username: r.username,
   name: r.name,
   weeklyGoal: r.weekly_goal,
+  sex: r.sex,
+  build: r.build,
   createdAt: r.created_at,
 });
 
@@ -90,6 +92,13 @@ function readGoal(v: unknown) {
   return v as number;
 }
 
+/** Older copies of the app don't send these, so they may be missing. */
+function readChoice<T extends string>(v: unknown, options: readonly T[], before: T | null = null): T | null {
+  if (v === undefined || v === null) return before;
+  if (!options.includes(v as T)) throw new ApiError(400, 'The request was not valid.');
+  return v as T;
+}
+
 async function api(req: Request, env: Env, url: URL): Promise<Response> {
   const route = `${req.method} ${url.pathname.slice(4)}`;
   const secure = url.protocol === 'https:';
@@ -107,11 +116,11 @@ async function api(req: Request, env: Env, url: URL): Promise<Response> {
     const name = readName(b.name);
     if ((await count(env, `signup:${ip}`, DAY_MS)) > 20) throw new ApiError(429, 'Too many new accounts from this network today. Try again tomorrow.');
     const salt = randomHex(16);
-    const user: User = { id: crypto.randomUUID(), username, name, weeklyGoal: 0, createdAt: Date.now() };
+    const user: User = { id: crypto.randomUUID(), username, name, weeklyGoal: 0, sex: readChoice(b.sex, SEXES), build: readChoice(b.build, BUILDS), createdAt: Date.now() };
     const added = await env.DB.prepare(
-      'INSERT INTO users (id, username, name, pass_hash, pass_salt, weekly_goal, created_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(username) DO NOTHING',
+      'INSERT INTO users (id, username, name, pass_hash, pass_salt, weekly_goal, sex, build, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(username) DO NOTHING',
     )
-      .bind(user.id, username, name, await hashKey(b.key, salt), salt, user.weeklyGoal, user.createdAt)
+      .bind(user.id, username, name, await hashKey(b.key, salt), salt, user.weeklyGoal, user.sex, user.build, user.createdAt)
       .run();
     if (!added.meta.changes) throw new ApiError(409, 'That username is taken. Try another one.');
     return json({ user }, 201, await startSession(env, user.id, secure));
@@ -150,8 +159,10 @@ async function api(req: Request, env: Env, url: URL): Promise<Response> {
     const b = await readBody(req);
     const name = b.name === undefined ? me.name : readName(b.name);
     const goal = b.weeklyGoal === undefined ? me.weekly_goal : readGoal(b.weeklyGoal);
-    await env.DB.prepare('UPDATE users SET name = ?, weekly_goal = ? WHERE id = ?').bind(name, goal, me.id).run();
-    return json({ user: toUser({ ...me, name, weekly_goal: goal }) });
+    const sex = readChoice(b.sex, SEXES, me.sex);
+    const build = readChoice(b.build, BUILDS, me.build);
+    await env.DB.prepare('UPDATE users SET name = ?, weekly_goal = ?, sex = ?, build = ? WHERE id = ?').bind(name, goal, sex, build, me.id).run();
+    return json({ user: toUser({ ...me, name, weekly_goal: goal, sex, build }) });
   }
 
   if (route === 'POST /password') {

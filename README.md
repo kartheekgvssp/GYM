@@ -32,10 +32,14 @@ Get a free Gemini key at https://aistudio.google.com/apikey. On the free tier, G
 - `src/`: the app (React). `src/data/library.ts` is the built-in equipment and exercise list.
 - `src/shared.ts`: types and checks used by both the app and the server.
 - `worker/`: the API, sign-in and scanner.
+- `src/lib/body.ts`: how workouts change the body on Home. `src/figure/` draws it.
+- `src/data/demos.ts`: which exercises have a moving demo.
 - `migrations/`: the database tables.
+- `tools/figure/`: how the demos and the body were made, and how to add a demo.
 
 ## Good to know
 
 - Workouts are saved on the phone first and uploaded when there is a connection.
 - Passwords are stretched on the device and hashed again on the server, so the password itself is never sent or stored.
+- The body on Home follows the workout log. It starts to shrink after 4 days without a workout, and one muscle after 10 days. It is not a measure of anyone's real body.
 - There is no password reset yet.

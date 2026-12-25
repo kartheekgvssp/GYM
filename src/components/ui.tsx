@@ -1,5 +1,6 @@
-import { ChevronDown, Plus, X } from 'lucide-react';
+import { Plus, X } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { pictureOf } from '../data/demos';
 import { MUSCLES, type Equipment, type Muscle, type Variation } from '../shared';
 
 export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
@@ -50,11 +51,11 @@ export function Toast({ text, onDone }: { text: string; onDone: () => void }) {
   );
 }
 
-export function Segmented<T extends string>({ label, options, value, onChange }: { label: string; options: { id: T; label: string }[]; value: T; onChange: (v: T) => void }) {
+export function Segmented<T extends string>({ label, options, value, onChange }: { label: string; options: { id: T; label: string }[]; value: T | null; onChange: (v: T) => void }) {
   return (
     <div className="segmented" role="group" aria-label={label}>
       {options.map((o) => (
-        <button key={o.id} aria-pressed={o.id === value} onClick={() => onChange(o.id)}>
+        <button type="button" key={o.id} aria-pressed={o.id === value} onClick={() => onChange(o.id)}>
           {o.label}
         </button>
       ))}
@@ -71,37 +72,41 @@ export function MuscleLine({ muscle, secondary }: { muscle: Muscle; secondary: M
   );
 }
 
-function VariationCard({ v, onLog }: { v: Variation; onLog: () => void }) {
-  const [open, setOpen] = useState(false);
+/** The moving demo of an exercise, or a still body with its main muscle lit when there is no demo yet. */
+export function Demo({ v }: { v: Pick<Variation, 'name' | 'muscle'> }) {
+  const { moving, still } = pictureOf(v);
   return (
-    <li className="card variation">
-      <button className="variation-top" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <span>
-          <strong>{v.name}</strong>
-          <small>
-            {v.level}
-            {v.suggestion && ` · ${v.suggestion}`}
-          </small>
-        </span>
-        <ChevronDown size={20} className={open ? 'turned' : ''} aria-hidden />
-      </button>
+    <picture className="demo">
+      {moving && <source srcSet={moving} media="(prefers-reduced-motion: no-preference)" />}
+      <img src={still} width="440" height="440" loading="lazy" alt="" />
+    </picture>
+  );
+}
+
+function VariationSheet({ v, onLog, onClose }: { v: Variation; onLog: () => void; onClose: () => void }) {
+  return (
+    <Sheet title={v.name} onClose={onClose}>
+      <Demo v={v} />
+      <p className="variation-facts">
+        {v.level}
+        {v.suggestion && ` · ${v.suggestion}`}
+      </p>
       <MuscleLine muscle={v.muscle} secondary={v.secondary} />
-      {open && (
-        <ol>
-          {v.steps.map((s) => (
-            <li key={s}>{s}</li>
-          ))}
-        </ol>
-      )}
-      <button className="button quiet" onClick={onLog}>
+      <ol className="steps">
+        {v.steps.map((s) => (
+          <li key={s}>{s}</li>
+        ))}
+      </ol>
+      <button className="button" onClick={onLog}>
         <Plus size={18} aria-hidden /> Log this
       </button>
-    </li>
+    </Sheet>
   );
 }
 
 export function EquipmentView({ equipment, onLog }: { equipment: Equipment; onLog: (v: Variation) => void }) {
   const muscles = [...new Set(equipment.variations.map((v) => v.muscle))];
+  const [open, setOpen] = useState<Variation | null>(null);
   const [only, setOnly] = useState<Muscle | 'all'>('all');
   const shown = equipment.variations.filter((v) => only === 'all' || v.muscle === only);
   return (
@@ -119,11 +124,27 @@ export function EquipmentView({ equipment, onLog }: { equipment: Equipment; onLo
           ))}
         </div>
       )}
-      <ul className="stack">
+      <ul className="demo-grid">
         {shown.map((v) => (
-          <VariationCard key={v.name} v={v} onLog={() => onLog(v)} />
+          <li key={v.name}>
+            <button onClick={() => setOpen(v)}>
+              <Demo v={v} />
+              <strong>{v.name}</strong>
+              <small>{v.suggestion || MUSCLES[v.muscle].label}</small>
+            </button>
+          </li>
         ))}
       </ul>
+      {open && (
+        <VariationSheet
+          v={open}
+          onClose={() => setOpen(null)}
+          onLog={() => {
+            setOpen(null);
+            onLog(open);
+          }}
+        />
+      )}
     </>
   );
 }

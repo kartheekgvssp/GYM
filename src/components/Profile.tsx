@@ -2,6 +2,7 @@ import { useState, type FormEvent, type PointerEvent } from 'react';
 import type { User, Weight } from '../shared';
 import { addDays, dayName, shortDate, toDate, toDay, today } from '../lib/dates';
 import { changePassword, deleteWeight, saveWeight, signOut, updateMe } from '../lib/store';
+import { BodyChoice } from './Body';
 import { Sheet } from './ui';
 
 const standalone = matchMedia('(display-mode: standalone)').matches;
@@ -51,6 +52,16 @@ export function Profile({ user, weights, pending }: { user: User; weights: Weigh
               </button>
             ))}
           </div>
+        </div>
+      </section>
+
+      <section>
+        <div className="section-top">
+          <h2>Your starting body</h2>
+        </div>
+        <div className="card">
+          <p className="hint">Home shows this body and changes it as you train.</p>
+          <BodyChoice sex={user.sex ?? null} build={user.build ?? null} onSex={(sex) => run(() => updateMe({ sex }))} onBuild={(build) => run(() => updateMe({ build }))} />
         </div>
       </section>
 

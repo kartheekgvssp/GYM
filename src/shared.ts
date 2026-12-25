@@ -45,11 +45,20 @@ export interface Entry {
   createdAt: number;
 }
 
+export const SEXES = ['male', 'female'] as const;
+export type Sex = (typeof SEXES)[number];
+
+/** The body someone starts from. */
+export const BUILDS = ['slim', 'average', 'bulky'] as const;
+export type Build = (typeof BUILDS)[number];
+
 export interface User {
   id: string;
   username: string;
   name: string;
   weeklyGoal: number; // days a week, or 0 for no goal
+  sex?: Sex | null; // null or missing until the person chooses
+  build?: Build | null;
   createdAt: number;
 }
 

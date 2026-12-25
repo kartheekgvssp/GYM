@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react';
 import type { Entry, User } from '../shared';
 import { addDays, dayName, shortDate, today, toDate, weekDays, weekName, weekStart } from '../lib/dates';
 import { formatKg, groupSets, lastWeeks, weekStreak, weekSummary, type Week } from '../lib/stats';
+import { BodyCard } from './Body';
 import { EntryRow } from './EntryRow';
 import { Segmented } from './ui';
 
@@ -92,6 +93,7 @@ export function Home({ user, entries, day, onDay, onEdit, onAdd }: Props) {
       </section>
 
       <Progress entries={entries} now={now} goal={goal} />
+      <BodyCard user={user} entries={entries} start={start} />
       <Muscles entries={entries} start={start} />
     </>
   );

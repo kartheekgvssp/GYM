@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
-import { USERNAME_RE } from '../shared';
+import { USERNAME_RE, type Build, type Sex } from '../shared';
 import { signIn, signUp } from '../lib/store';
+import { BodyChoice } from './Body';
 import { Segmented } from './ui';
 
 type Mode = 'in' | 'up';
@@ -10,6 +11,8 @@ export function Auth() {
   const [name, setName] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [sex, setSex] = useState<Sex | null>(null);
+  const [build, setBuild] = useState<Build | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -20,11 +23,12 @@ export function Auth() {
       if (!name.trim()) return setError('Enter your name.');
       if (!USERNAME_RE.test(user)) return setError('Use 3 to 30 letters, numbers, dots, dashes or underscores for the username.');
       if (password.length < 8) return setError('Use at least 8 characters for the password.');
+      if (!sex || !build) return setError('Choose the body you start with.');
     }
     setError('');
     setBusy(true);
     try {
-      if (mode === 'up') await signUp(name, user, password);
+      if (mode === 'up') await signUp(name, user, password, { sex: sex!, build: build! });
       else await signIn(user, password);
     } catch (err) {
       setError((err as Error).message);
@@ -64,7 +68,8 @@ export function Auth() {
           Password
           <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete={mode === 'up' ? 'new-password' : 'current-password'} required />
         </label>
-        {mode === 'up' && <p className="hint">Use at least 8 characters. There is no password reset yet, so save it somewhere safe.</p>}
+        {mode === 'up' && <BodyChoice sex={sex} build={build} onSex={setSex} onBuild={setBuild} />}
+        {mode === 'up' && <p className="hint">Use at least 8 characters for the password. There is no password reset yet, so save it somewhere safe.</p>}
         {error && (
           <p className="error" role="alert">
             {error}
