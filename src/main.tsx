@@ -1,19 +1,15 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import App from './App.tsx';
-import './index.css';
-import { ThemeProvider } from './lib/theme.tsx';
 import { registerSW } from 'virtual:pwa-register';
+import App from './App';
+import './index.css';
+import { start } from './lib/store';
 
-// Register service worker for PWA offline capabilities in production
-if (typeof window !== 'undefined' && 'serviceWorker' in navigator && import.meta.env.PROD) {
-  registerSW({ immediate: true });
-}
+if (import.meta.env.PROD) registerSW({ immediate: true });
+start();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <ThemeProvider>
-      <App />
-    </ThemeProvider>
-  </StrictMode>
+    <App />
+  </StrictMode>,
 );

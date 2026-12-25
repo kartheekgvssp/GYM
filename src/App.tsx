@@ -1,280 +1,66 @@
-import React, { useState, useEffect } from 'react';
-import { onAuthStateChanged } from 'firebase/auth';
-import { TabType, Exercise, WorkoutSession, DayWorkoutPlan, Weekday, AuthUser } from './types';
-import { INITIAL_STATS, EXERCISE_DATABASE, DEFAULT_WEEKLY_PLAN } from './data/mockData';
-import { auth, loadUserWorkoutData, saveUserWorkoutData } from './lib/firebase';
-import { getActiveLocalSession, signOutUser, setActiveLocalSession } from './lib/authStore';
-import { seedRequestedUsers } from './lib/seedUsers';
-import { AuthScreen } from './components/AuthScreen';
-import { HomeScreen } from './components/HomeScreen';
-import { ExercisesView } from './components/ExercisesView';
-import { CameraView } from './components/CameraView';
-import { MeProfileView } from './components/MeProfileView';
-import { ActiveWorkoutScreen } from './components/ActiveWorkoutScreen';
-import { PhonePeFooter } from './components/PhonePeFooter';
-import { PWAInstallModal } from './components/PWAInstallModal';
-import { FigmaDesignSystemModal } from './components/FigmaDesignSystemModal';
-import { OfflineIndicator } from './components/OfflineIndicator';
-import { WeeklySetupModal } from './components/WeeklySetupModal';
-import { ThemeSelectorModal } from './components/ThemeSelectorModal';
-import { haptics } from './lib/haptics';
+import { useCallback, useEffect, useState } from 'react';
+import type { Entry, User, Weight } from './shared';
+import { Auth } from './components/Auth';
+import { Home } from './components/Home';
+import { LogSheet, type Draft } from './components/LogSheet';
+import { LogTab } from './components/LogTab';
+import { Profile } from './components/Profile';
+import { Scanner } from './components/Scanner';
+import { TabBar, type Tab } from './components/TabBar';
+import { Toast } from './components/ui';
+import { today } from './lib/dates';
+import { useStore } from './lib/store';
 
 export default function App() {
-  // Authentication State with instant local session hydration
-  const [currentUser, setCurrentUser] = useState<AuthUser | null>(() => getActiveLocalSession());
-  const [isAuthLoading, setIsAuthLoading] = useState(true);
+  const { status, user, entries, pending, weights } = useStore();
+  if (status === 'loading') return <div className="splash" aria-label="Loading" />;
+  if (status === 'signed-out' || !user) return <Auth />;
+  // Signing in always lands on Home with nothing left over from another account.
+  return <SignedIn key={user.id} user={user} entries={entries} pending={pending} weights={weights} />;
+}
 
-  const [currentTab, setCurrentTab] = useState<TabType>('home');
-  const [activeWorkout, setActiveWorkout] = useState<WorkoutSession | null>(null);
-  const [isInstallModalOpen, setIsInstallModalOpen] = useState(false);
-  const [isSpecsModalOpen, setIsSpecsModalOpen] = useState(false);
-  const [isWeeklySetupOpen, setIsWeeklySetupOpen] = useState(false);
-  const [isThemeModalOpen, setIsThemeModalOpen] = useState(false);
-
-  // User-isolated state
-  const [stats, setStats] = useState(INITIAL_STATS);
-  const [weeklyPlan, setWeeklyPlan] = useState<DayWorkoutPlan[]>(DEFAULT_WEEKLY_PLAN);
-
-  // Load user data helper
-  const loadForUser = async (uid: string) => {
-    const { weeklyPlan: userPlan, stats: userStats } = await loadUserWorkoutData(uid);
-    setWeeklyPlan(userPlan);
-    setStats(userStats);
-  };
-
-  // 1. Listen for Firebase Auth changes and seed initial requested accounts
+function SignedIn({ user, entries, pending, weights }: { user: User; entries: Entry[]; pending: number; weights: Weight[] }) {
+  const [tab, setTab] = useState<Tab>('home');
+  const [day, setDay] = useState(today);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [toast, setToast] = useState('');
   useEffect(() => {
-    seedRequestedUsers().catch((e) => console.warn('Seed notice:', e));
-
-    const existingLocal = getActiveLocalSession();
-    if (existingLocal) {
-      setCurrentUser(existingLocal);
-      loadForUser(existingLocal.uid);
-      setIsAuthLoading(false);
-    }
-
-    const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
-      if (firebaseUser) {
-        const rawAccount = firebaseUser.email 
-          ? firebaseUser.email.replace('user_', '').replace('@aurafit.app', '') 
-          : '';
-        const userObj: AuthUser = {
-          uid: firebaseUser.uid,
-          phoneNumber: rawAccount || (firebaseUser.phoneNumber || 'Athlete Account'),
-          displayName: firebaseUser.displayName || rawAccount || 'Athlete',
-        };
-        setCurrentUser(userObj);
-        setActiveLocalSession(userObj);
-        await loadForUser(firebaseUser.uid);
-      } else {
-        const localActive = getActiveLocalSession();
-        if (!localActive) {
-          setCurrentUser(null);
-          setWeeklyPlan(DEFAULT_WEEKLY_PLAN);
-          setStats(INITIAL_STATS);
-        }
-      }
-      setIsAuthLoading(false);
-    });
-
-    return () => unsubscribe();
+    window.scrollTo(0, 0);
   }, []);
+  const hideToast = useCallback(() => setToast(''), []);
 
-  const handleSignOut = async () => {
-    haptics.trigger('selection');
-    try {
-      await signOutUser();
-      setCurrentUser(null);
-      setWeeklyPlan(DEFAULT_WEEKLY_PLAN);
-      setStats(INITIAL_STATS);
-      setCurrentTab('home');
-      setActiveWorkout(null);
-    } catch (err) {
-      console.error('Sign out error', err);
-    }
-  };
-
-  const handleLoginSuccess = async (user?: AuthUser) => {
-    if (user) {
-      setCurrentUser(user);
-      setActiveLocalSession(user);
-      await loadForUser(user.uid);
-    }
-  };
-
-  // Calculate current weekday
-  const weekdayNames: Weekday[] = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-  const todayWeekday = weekdayNames[new Date().getDay()];
-  const todayPlan = weeklyPlan.find(p => p.day === todayWeekday) || weeklyPlan[0];
-
-  const handleSaveWeeklyPlan = async (updatedPlan: DayWorkoutPlan[]) => {
-    setWeeklyPlan(updatedPlan);
-    if (currentUser) {
-      await saveUserWorkoutData(currentUser.uid, updatedPlan, stats);
-    }
-  };
-
-  const handleAddScannedExerciseToWeeklyPlan = async (
-    exercise: Exercise,
-    targetDays: Weekday[]
-  ) => {
-    const updated = weeklyPlan.map((dayPlan) => {
-      if (!targetDays.includes(dayPlan.day)) return dayPlan;
-
-      const existingCustom = dayPlan.customExercises || [];
-      // Avoid duplicate exercises with same name
-      if (existingCustom.some(e => e.name.toLowerCase() === exercise.name.toLowerCase())) {
-        return dayPlan;
-      }
-
-      return {
-        ...dayPlan,
-        isRestDay: false,
-        workoutTitle: dayPlan.isRestDay ? `${exercise.name} Focus` : dayPlan.workoutTitle,
-        exercisesCount: (dayPlan.exercisesCount || 0) + 1,
-        customExercises: [...existingCustom, exercise],
-      };
-    });
-
-    await handleSaveWeeklyPlan(updated);
-  };
-
-  const handleStartWorkout = (workout: WorkoutSession) => {
-    setActiveWorkout(workout);
-  };
-
-  const handleQuickStartExercise = (exercise: Exercise) => {
-    const customWorkout: WorkoutSession = {
-      id: `workout-${exercise.id}`,
-      title: `${exercise.name} Protocol`,
-      focus: `${exercise.muscleGroup} Focus`,
-      estimatedMinutes: 25,
-      difficulty: exercise.difficulty,
-      calories: exercise.caloriesBurn * 2,
-      bannerImage: exercise.image,
-      exercises: [exercise, ...EXERCISE_DATABASE.filter((e) => e.muscleGroup === exercise.muscleGroup && e.id !== exercise.id).slice(0, 2)],
-    };
-    setActiveWorkout(customWorkout);
-  };
-
-  // 2. Loading state while checking auth
-  if (isAuthLoading) {
-    return (
-      <div className="min-h-screen bg-[#0A0B0F] flex flex-col items-center justify-center text-white">
-        <div className="w-10 h-10 border-2 border-[#38BDF8] border-t-transparent rounded-full animate-spin mb-3" />
-        <div className="text-xs uppercase tracking-widest font-black text-[#8E95A5]">
-          Securing Private Vault...
-        </div>
-      </div>
-    );
+  function go(next: Tab) {
+    // The scanner always logs to today. Opening Log from the footer starts at today too.
+    if (next !== tab) setDay(today());
+    setTab(next);
+    window.scrollTo(0, 0);
   }
 
-  // 3. Pre-login screen: Render AuthScreen if user is not logged in
-  if (!currentUser) {
-    return (
-      <div className="min-h-screen bg-[#0A0B0F] text-[#EDEEF0] flex flex-col font-sans">
-        <OfflineIndicator />
-        <AuthScreen onSuccess={handleLoginSuccess} />
-      </div>
-    );
-  }
+  const edit = (entry: Entry) => setDraft({ entry, day: entry.day });
 
   return (
-    <div className="min-h-screen bg-[#0A0B0F] text-[#EDEEF0] flex flex-col font-sans selection:bg-[var(--theme-primary)] selection:text-[var(--theme-primary-contrast)]">
-      {/* Offline connectivity alert if network disconnects */}
-      <OfflineIndicator />
-
-      {/* Main Screen Container - Scaled to mobile ergonomics with desktop centering */}
-      <main className="flex-1 w-full max-w-md mx-auto relative bg-[#0A0B0F]">
-        {/* Render Tab Content */}
-        {currentTab === 'home' && (
-          <HomeScreen
-            user={currentUser}
-            stats={stats}
-            weeklyPlan={weeklyPlan}
-            todayPlan={todayPlan}
-            onOpenWeeklySetup={() => setIsWeeklySetupOpen(true)}
-            onOpenThemeSelector={() => setIsThemeModalOpen(true)}
-            onStartWorkout={handleStartWorkout}
-            onSelectExercise={handleQuickStartExercise}
-            onOpenInstallModal={() => setIsInstallModalOpen(true)}
-            onOpenSpecs={() => setIsSpecsModalOpen(true)}
+    <div className="app">
+      <main key={tab}>
+        {tab === 'home' && (
+          <Home
+            user={user}
+            entries={entries}
+            day={day}
+            onDay={setDay}
+            onEdit={edit}
+            onAdd={() => {
+              setTab('log');
+              window.scrollTo(0, 0);
+            }}
           />
         )}
-
-        {currentTab === 'exercises' && (
-          <ExercisesView
-            onSelectExercise={handleQuickStartExercise}
-            onQuickStart={handleQuickStartExercise}
-          />
-        )}
-
-        {currentTab === 'camera' && (
-          <CameraView 
-            onClose={() => setCurrentTab('home')} 
-            weeklyPlan={weeklyPlan}
-            onAddExerciseToWeeklyPlan={handleAddScannedExerciseToWeeklyPlan}
-            onNavigateToHome={() => setCurrentTab('home')}
-          />
-        )}
-
-        {currentTab === 'me' && (
-          <MeProfileView
-            user={currentUser}
-            onSignOut={handleSignOut}
-            weeklyPlan={weeklyPlan}
-            stats={stats}
-            onOpenInstallModal={() => setIsInstallModalOpen(true)}
-            onOpenSpecs={() => setIsSpecsModalOpen(true)}
-            onOpenThemeSelector={() => setIsThemeModalOpen(true)}
-          />
-        )}
-
-        {/* ACTIVE WORKOUT TRACKING SCREEN (Outlined & Interactive) */}
-        {activeWorkout && (
-          <ActiveWorkoutScreen
-            workout={activeWorkout}
-            onClose={() => setActiveWorkout(null)}
-          />
-        )}
+        {tab === 'log' && <LogTab entries={entries} day={day} onDay={setDay} onPick={setDraft} onEdit={edit} />}
+        {tab === 'scan' && <Scanner onPick={(exercise) => setDraft({ exercise, day: today() })} />}
+        {tab === 'profile' && <Profile user={user} weights={weights} pending={pending} />}
       </main>
-
-      {/* FOOTER MENU SIMILAR TO PHONEPE APP WITH CAMERA OPTION IN THE MIDDLE */}
-      {!activeWorkout && currentTab !== 'camera' && (
-        <PhonePeFooter
-          currentTab={currentTab}
-          onSelectTab={(tab) => setCurrentTab(tab)}
-          onOpenSpecs={() => setIsSpecsModalOpen(true)}
-        />
-      )}
-
-      {/* WEEKLY WORKOUT SETUP MODAL */}
-      <WeeklySetupModal
-        isOpen={isWeeklySetupOpen}
-        onClose={() => setIsWeeklySetupOpen(false)}
-        weeklyPlan={weeklyPlan}
-        onSavePlan={handleSaveWeeklyPlan}
-        initialSelectedDay={todayWeekday}
-      />
-
-      {/* THEME COLOR SYSTEM SELECTOR MODAL */}
-      <ThemeSelectorModal
-        isOpen={isThemeModalOpen}
-        onClose={() => setIsThemeModalOpen(false)}
-      />
-
-      {/* PWA INSTALL MODAL (iOS & Android) */}
-      <PWAInstallModal
-        isOpen={isInstallModalOpen}
-        onClose={() => setIsInstallModalOpen(false)}
-      />
-
-      {/* FIGMA DESIGN SYSTEM, COLOR PALETTE & WIREFRAME MODAL */}
-      <FigmaDesignSystemModal
-        isOpen={isSpecsModalOpen}
-        onClose={() => setIsSpecsModalOpen(false)}
-      />
+      <TabBar tab={tab} onTab={go} />
+      {draft && <LogSheet draft={draft} entries={entries} onClose={() => setDraft(null)} onDone={setToast} />}
+      <Toast text={toast} onDone={hideToast} />
     </div>
   );
 }
-

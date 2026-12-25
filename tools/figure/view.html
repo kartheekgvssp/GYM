@@ -1,0 +1,13 @@
+<canvas id="c"></canvas>
+<script type="importmap">
+  { "imports": { "three": "/node_modules/three/build/three.module.js", "three/addons/": "/node_modules/three/examples/jsm/" } }
+</script>
+<script type="module">
+  import * as T from 'three';
+  import * as H from './human.js';
+  import * as P from './pose.js';
+  import * as X from './moves.js';
+  Object.assign(window, { T, H, P, X });
+  await H.init(document.getElementById('c'));
+  window.ready = 1;
+</script>

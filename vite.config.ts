@@ -1,65 +1,34 @@
-import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
-import path from 'path';
 import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
-export default defineConfig(() => {
-  return {
-    plugins: [
-      react(),
-      tailwindcss(),
-      VitePWA({
-        registerType: 'autoUpdate',
-        includeAssets: ['icon.svg', 'apple-touch-icon.png', 'icon-192.png', 'icon-512.png'],
-        manifest: {
-          id: '/',
-          name: 'AuraFit Gym & Workout',
-          short_name: 'AuraFit',
-          description: "High-energy men's gym and exercise tracker with PhonePe-style camera footer and active workouts.",
-          theme_color: '#0A0B0F',
-          background_color: '#0A0B0F',
-          display: 'standalone',
-          start_url: '/',
-          scope: '/',
-          icons: [
-            {
-              src: '/icon-192.png',
-              sizes: '192x192',
-              type: 'image/png',
-              purpose: 'any',
-            },
-            {
-              src: '/icon-512.png',
-              sizes: '512x512',
-              type: 'image/png',
-              purpose: 'any',
-            },
-            {
-              src: '/icon-512.png',
-              sizes: '512x512',
-              type: 'image/png',
-              purpose: 'maskable',
-            },
-          ],
-        },
-        workbox: {
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
-        },
-        devOptions: {
-          enabled: false,
-        },
-      }),
-    ],
-    resolve: {
-      alias: {
-        '@': path.resolve('.'),
+export default defineConfig({
+  plugins: [
+    react(),
+    VitePWA({
+      registerType: 'autoUpdate',
+      includeAssets: ['icon.svg', 'apple-touch-icon.png'],
+      manifest: {
+        id: '/',
+        name: 'AuraFit',
+        short_name: 'AuraFit',
+        description: 'Scan gym equipment, log your workouts and see your progress.',
+        theme_color: '#05070d',
+        background_color: '#05070d',
+        display: 'standalone',
+        start_url: '/',
+        scope: '/',
+        icons: [
+          { src: '/icon-192.png', sizes: '192x192', type: 'image/png' },
+          { src: '/icon-512.png', sizes: '512x512', type: 'image/png' },
+          { src: '/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+        ],
       },
-    },
-    server: {
-      port: 3000,
-      host: '0.0.0.0',
-      hmr: false,
-    },
-  };
+      workbox: {
+        navigateFallbackDenylist: [/^\/api\//],
+        // Demos and body files are kept on the phone after the first use, and refreshed in the background.
+        runtimeCaching: [{ urlPattern: /\/(demos|body)\//, handler: 'StaleWhileRevalidate', options: { cacheName: 'pictures' } }],
+      },
+    }),
+  ],
 });
